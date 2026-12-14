@@ -1,0 +1,12 @@
+<component>
+ <name>org.freedesktop.IBus.ScrollPinyin</name>
+ <description>卷轴拼音</description>
+ <exec>@BIN@</exec>
+ <version>1.0</version>
+ <author>Czosoft</author><license>MIT</license><homepage>https://github.com/Czosoft/ibus-rime-scroll</homepage><textdomain>scroll-pinyin</textdomain>
+ <engines><engine>
+  <name>scroll-pinyin</name><longname>卷轴拼音</longname><language>zh_CN</language>
+  <icon>/usr/share/ibus-rime/icons/rime.png</icon><layout>default</layout>
+  <symbol>卷</symbol><description>雾凇拼音 · 6 × 4 卷轴选词</description>
+ </engine></engines>
+</component>

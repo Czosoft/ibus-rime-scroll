@@ -1,0 +1,107 @@
+import shutil, os, tempfile, subprocess, time, pathlib, gi
+from pathlib import Path
+gi.require_version('IBus','1.0')
+from gi.repository import IBus, GLib, Gio
+root = Path(__file__).resolve().parent
+sandbox=tempfile.TemporaryDirectory()
+tmp=Path(sandbox.name)
+(tmp/'ibus').mkdir()
+(tmp/'ibus/rime').symlink_to(Path.home()/'.config/ibus/rime')
+shutil.copy(root/'scroll-pinyin',tmp/'engine')
+(tmp/'engine').chmod(0o700)
+(tmp/'component.xml').write_text((root/'component.xml').read_text().replace('@BIN@',str(tmp/'engine')))
+os.environ.update(XDG_CONFIG_HOME=str(tmp), XDG_DATA_HOME=str(tmp), XDG_CACHE_HOME=str(tmp),IBUS_COMPONENT_PATH=str(tmp)+':/usr/share/ibus/component',IBUS_ADDRESS='unix:path='+str(tmp/'sock'),GSETTINGS_BACKEND='memory')
+IBus.init()
+daemon=subprocess.Popen(['ibus-daemon','-s','-E','disable','-a',os.environ['IBUS_ADDRESS']])
+try:
+ time.sleep(.35)
+ bus=IBus.Bus.new()
+ assert bus.is_connected()
+ assert any(e.get_name()=='scroll-pinyin' for e in bus.list_engines())
+ panel=IBus.PanelService.new(bus.get_connection())
+ assert bus.request_name('org.freedesktop.IBus.Panel',0)==1
+ ic=bus.create_input_context('scroll-test')
+ ic.set_capabilities(IBus.Capabilite.FOCUS|IBus.Capabilite.PREEDIT_TEXT)
+ tables=[]; commits=[]; orientations=[]
+ panel.connect('update-lookup-table',lambda _,t,v: orientations.append(t.get_orientation()) if v else None)
+ panel.connect('update-lookup-table',lambda _,t,v: tables.append([t.get_candidate(i).get_text() for i in range(t.get_number_of_candidates())]) if v else None)
+ ic.connect('commit-text',lambda _,t: commits.append(t.get_text()))
+ def pump():
+  loop=GLib.MainLoop();GLib.timeout_add(30,lambda:loop.quit());loop.run()
+ previews=[];aux=[]
+ ic.connect('update-preedit-text',lambda _,t,c,v:previews.append(t.get_text()) if v else None)
+ panel.connect('update-auxiliary-text',lambda _,t,v:aux.append(t.get_text()) if v else None)
+ ic.focus_in();pump()
+ assert bus.set_global_engine('scroll-pinyin'); pump()
+ def send(c):
+  ic.process_key_event(ord(c),0,0);ic.process_key_event(ord(c),0,IBus.ModifierType.RELEASE_MASK);pump()
+ for c in 'shi':send(c)
+ def press(k):send(chr(k))
+ def grid():
+  return [row.replace('【','').replace('】','').replace('　','') for row in tables[-1]]
+ def marked():
+  return next(row.split('【')[1].split('】')[0] for row in tables[-1] if '【' in row)
+ first=tables[-1];assert len(first)==6 and orientations[-1]==IBus.Orientation.HORIZONTAL
+ press(IBus.KEY_Right);assert tables[-1]==first
+ press(IBus.KEY_Up);assert marked()==first[1]
+ press(IBus.KEY_Escape);assert tables[-1]==first
+ press(IBus.KEY_Down);original=grid();print(original)
+ assert len(original)==4 and orientations[-1]==IBus.Orientation.VERTICAL
+ assert all(row[::2]=='123456' for row in original)
+ assert original[0][1::2]==''.join(first)
+ for i in range(5):press(IBus.KEY_Right)
+ assert marked()==first[5]
+ for i in range(3):press(IBus.KEY_Down)
+ assert '6【' in tables[-1][3]
+ press(IBus.KEY_Down);assert grid()[:3]==original[1:] and '6【' in tables[-1][3]
+ press(IBus.KEY_Up);press(IBus.KEY_Left);assert '5【' in tables[-1][2]
+ assert not ic.process_key_event(IBus.KEY_Tab,0,0)
+ expected=marked();send(' ');assert commits[-1]==expected
+ for c in 'ma':send(c)
+ press(IBus.KEY_Down);press(IBus.KEY_Down);expected=grid()[1][-1];send('6');assert commits[-1]==expected
+ for c in 'nihao':send(c)
+ send(' ');assert commits[-1]=='你好'
+ print('grid',commits)
+ assert len(commits)==3,commits
+ commits.clear()
+ for c in 'nihao ,nihao ,,,':send(c)
+ print('sequence',commits,flush=True)
+ assert commits==['你好','，','你好','，','，','，'],commits
+ commits.clear()
+ for _ in range(15):
+  for c in 'nihao ,':
+   ic.process_key_event(ord(c),0,0)
+   ic.process_key_event(ord(c),0,IBus.ModifierType.RELEASE_MASK)
+ pump();pump()
+ print('rapid',len(commits),commits[:6],flush=True)
+ assert commits==['你好','，']*15,commits
+
+ ic.set_post_process_key_event(True);pump()
+ commits.clear()
+ for c in 'nihao ,nihao ,':
+  for state in (0,IBus.ModifierType.RELEASE_MASK):
+   ic.process_key_event(ord(c),0,state)
+   ic.post_process_key_event()
+ pump();print('sync',commits,flush=True)
+ assert commits==['你好','，']*2
+ assert not previews and aux, (previews,aux)
+ ic.focus_out();pump()
+ if os.environ.get('SCROLL_GTK_TEST'):
+  os.environ.update(GTK_IM_MODULE='ibus',IBUS_ENABLE_SYNC_MODE='1',GDK_BACKEND='x11',GTK_A11Y='none')
+  gi.require_version('Gtk','3.0');gi.require_version('Gdk','3.0')
+  from gi.repository import Gtk,Gdk
+  window=Gtk.OffscreenWindow();entry=Gtk.Entry();window.add(entry);window.show_all();pump()
+  im=Gtk.IMMulticontext();im.set_context_id('ibus');im.set_client_window(entry.get_window());im.focus_in()
+  im.connect('commit',lambda _,t:entry.set_text(entry.get_text()+t))
+  for _ in range(10):pump()
+  for c in 'nihao ,nihao ,,,':
+   for release in (False,True):
+    ev=Gdk.Event.new(Gdk.EventType.KEY_RELEASE if release else Gdk.EventType.KEY_PRESS)
+    ev.window=entry.get_window();ev.keyval=ord(c);ev.hardware_keycode=Gdk.Keymap.get_default().get_entries_for_keyval(ord(c))[1][0].keycode
+    ev.set_device(Gdk.Display.get_default().get_default_seat().get_keyboard())
+    im.filter_keypress(ev.key);pump()
+  print('GTK',entry.get_text(),flush=True)
+  assert entry.get_text()=='你好，你好，，，'
+  im.focus_out();window.destroy()
+finally:
+ daemon.terminate();daemon.wait(timeout=3)

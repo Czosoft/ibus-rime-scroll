@@ -1,0 +1,48 @@
+# 卷轴拼音 · ibus-rime-scroll
+
+卷轴拼音是基于 librime 的 Linux IBus 前端。默认横排显示 6 个候选词，按 ↑ 或 ↓ 展开为 6 列 × 4 行。拼音显示在候选框里，确认后才将文字送入应用。
+
+当前为实验版本，开发环境为 AnduinOS 2.0.2、GNOME 50 和 Wayland。微信和 Codex 曾出现重复上屏，修订后仍需在这两个应用中验证。
+
+## 选词
+
+输入 `shi`，按 ↓ 展开，再按 → 和 ↓ 移到第二行第二列。`【】` 标记当前选中的词。
+
+| 按键 | 操作 |
+| --- | --- |
+| ↑ / ↓ | 展开后上下移动，到达边缘时逐行滚动 |
+| ← / → | 在当前行移动 |
+| 空格 | 确认当前候选词 |
+| Enter | 展开时确认当前候选词 |
+| 1–6 | 选择当前行对应的词 |
+| Esc | 从四行收回单行 |
+| Page Up / Page Down | 翻页 |
+
+## 构建与测试
+
+需要 C 编译器、Make、pkg-config、IBus 和 librime 开发文件。安装脚本与测试使用 Python 3、PyGObject、IBus 的 GObject Introspection 绑定。测试还需要 `dbus-run-session`。
+
+请先用 ibus-rime 部署雾凇拼音。程序读取 `/usr/share/rime-data` 和 `~/.config/ibus/rime/build/` 下的编译结果，包括 `rime_ice.schema.yaml`。仓库不包含词库。
+
+```sh
+make
+make test
+```
+
+测试在独立的 D-Bus 会话中运行，使用临时用户词库。有 X11 或 XWayland 和 GTK 3 时，可执行 `SCROLL_GTK_TEST=1 make test` 加测离屏输入框。
+
+## 在 GNOME 桌面安装
+
+在当前用户的图形会话中运行，安装时会重启 IBus 并切换输入源。先完成正在输入的文字。
+
+```sh
+/usr/bin/python3 install.py
+```
+
+若四行被拼成一条长横排，请检查 Customize IBus 扩展，关闭强制候选方向设置，让输入法控制排列方向。
+
+卸载时执行以下命令。个人词库保留在 `~/.local/share/scroll-pinyin/data/`。
+
+```sh
+/usr/bin/python3 install.py --remove
+```
