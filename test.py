@@ -76,6 +76,39 @@ try:
  print('rapid',len(commits),commits[:6],flush=True)
  assert commits==['你好','，']*15,commits
 
+ commits.clear()
+ def tap_shift(k):
+  ic.process_key_event(k,0,0)
+  ic.process_key_event(k,0,IBus.ModifierType.SHIFT_MASK|IBus.ModifierType.RELEASE_MASK)
+  pump()
+ for c in 'nihao':send(c)
+ press(IBus.KEY_BackSpace)
+ print('BackSpace',aux[-1],flush=True)
+ assert aux[-1].replace(' ','')=='niha'
+ press(IBus.KEY_Down)
+ press(IBus.KEY_Delete)
+ print('Delete',aux[-1],flush=True)
+ assert aux[-1].replace(' ','')=='nih'
+ assert orientations[-1]==IBus.Orientation.HORIZONTAL
+ for c in 'ao':send(c)
+ tap_shift(IBus.KEY_Shift_L)
+ assert commits==['nihao'],commits
+ for c in 'nihao':send(c)
+ press(IBus.KEY_Down);press(IBus.KEY_Right)
+ tap_shift(IBus.KEY_Shift_R)
+ assert commits==['nihao','nihao'],commits
+ for c in 'nihao':send(c)
+ ic.process_key_event(IBus.KEY_Shift_L,0,0)
+ assert not ic.process_key_event(IBus.KEY_ISO_Left_Tab,0,IBus.ModifierType.SHIFT_MASK)
+ ic.process_key_event(IBus.KEY_Shift_L,0,IBus.ModifierType.RELEASE_MASK)
+ pump()
+ send(' ')
+ assert commits==['nihao','nihao','你好'],commits
+ send('n');press(IBus.KEY_KP_Delete)
+ assert not ic.process_key_event(IBus.KEY_BackSpace,0,0)
+ assert not ic.process_key_event(IBus.KEY_Delete,0,0)
+ print('editing',commits,flush=True)
+
  ic.set_post_process_key_event(True);pump()
  commits.clear()
  for c in 'nihao ,nihao ,':
@@ -94,14 +127,20 @@ try:
   im=Gtk.IMMulticontext();im.set_context_id('ibus');im.set_client_window(entry.get_window());im.focus_in()
   im.connect('commit',lambda _,t:entry.set_text(entry.get_text()+t))
   for _ in range(10):pump()
-  for c in 'nihao ,nihao ,,,':
+  def gtk_key(k):
    for release in (False,True):
     ev=Gdk.Event.new(Gdk.EventType.KEY_RELEASE if release else Gdk.EventType.KEY_PRESS)
-    ev.window=entry.get_window();ev.keyval=ord(c);ev.hardware_keycode=Gdk.Keymap.get_default().get_entries_for_keyval(ord(c))[1][0].keycode
+    ev.window=entry.get_window();ev.keyval=k;ev.hardware_keycode=Gdk.Keymap.get_default().get_entries_for_keyval(k)[1][0].keycode
+    if k in (IBus.KEY_Shift_L,IBus.KEY_Shift_R):
+     ev.is_modifier=True
+     if release:ev.state=Gdk.ModifierType.SHIFT_MASK
     ev.set_device(Gdk.Display.get_default().get_default_seat().get_keyboard())
     im.filter_keypress(ev.key);pump()
+  for c in 'nihao ,nihao ,,,':gtk_key(ord(c))
+  for c in 'nihaoxx':gtk_key(ord(c))
+  for k in (IBus.KEY_Delete,IBus.KEY_BackSpace,IBus.KEY_Shift_R):gtk_key(k)
   print('GTK',entry.get_text(),flush=True)
-  assert entry.get_text()=='你好，你好，，，'
+  assert entry.get_text()=='你好，你好，，，nihao'
   im.focus_out();window.destroy()
 finally:
  daemon.terminate();daemon.wait(timeout=3)

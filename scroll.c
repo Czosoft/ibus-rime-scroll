@@ -10,6 +10,7 @@ typedef struct {
     IBusEngine parent;
     RimeSessionId sid;
     int start, count, selected;
+    guint pending_shift;
     gboolean more, sensitive, expanded;
 } Scroll;
 typedef IBusEngineClass ScrollClass;
@@ -142,6 +143,7 @@ static void click(IBusEngine *e, guint row, guint button, guint state) {
 }
 static void reset(IBusEngine *e) {
     Scroll *s = (Scroll *)e;
+    s->pending_shift = 0;
     api->clear_composition(s->sid);
     refresh(s);
 }
@@ -152,8 +154,38 @@ static void content(IBusEngine *e, guint purpose, guint hints) {
 }
 static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
     Scroll *s = (Scroll *)e;
+    gboolean release = (mods & IBUS_RELEASE_MASK) != 0;
+    guint shortcuts = IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_SUPER_MASK |
+                      IBUS_MOD4_MASK | IBUS_META_MASK | IBUS_HYPER_MASK;
+    if (!release && s->pending_shift && s->pending_shift != k)
+        s->pending_shift = 0;
     if (k == IBUS_KEY_Tab || k == IBUS_KEY_ISO_Left_Tab || k == IBUS_KEY_KP_Tab) return FALSE;
     if (s->sensitive || (mods & (IBUS_SUPER_MASK | IBUS_MOD4_MASK))) return FALSE;
+    const char *raw = api->get_input(s->sid);
+    if (raw && *raw && !(mods & shortcuts)) {
+        // Wait for release so shortcuts such as Shift+Tab can cancel the tap.
+        if (k == IBUS_KEY_Shift_L || k == IBUS_KEY_Shift_R) {
+            if (!release) {
+                if (!(mods & IBUS_SHIFT_MASK)) s->pending_shift = k;
+            } else if (s->pending_shift == k) {
+                IBusText *text = ibus_text_new_from_string(raw);
+                reset(e);
+                ibus_engine_commit_text(e, text);
+            }
+            return TRUE;
+        }
+        if (!(mods & IBUS_SHIFT_MASK) &&
+            (k == IBUS_KEY_BackSpace || k == IBUS_KEY_Delete || k == IBUS_KEY_KP_Delete)) {
+            if (!release) {
+                // Delete has no forward target at the end of the composition.
+                guint edit = k == IBUS_KEY_BackSpace || api->get_caret_pos(s->sid) >= strlen(raw)
+                    ? IBUS_KEY_BackSpace : IBUS_KEY_Delete;
+                api->process_key(s->sid, edit, 0);
+                refresh(s);
+            }
+            return TRUE;
+        }
+    }
     if (s->count && !(mods & (IBUS_RELEASE_MASK | IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_SHIFT_MASK))) {
         if (k >= '1' && k <= '9') {
             int col = k - '1';
