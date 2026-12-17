@@ -136,6 +136,24 @@ try:
  assert not ic.process_key_event(IBus.KEY_Left,0,0)
  print('caret',commits,flush=True)
 
+ commits.clear()
+ for enter in (IBus.KEY_Return,IBus.KEY_KP_Enter):
+  for expanded in (False,True):
+   for c in 'nihao':send(c)
+   if expanded:
+    press(IBus.KEY_Down);press(IBus.KEY_Right)
+   else:
+    press(IBus.KEY_Left)
+   assert ic.process_key_event(enter,0,0)
+   ic.process_key_event(enter,0,IBus.ModifierType.RELEASE_MASK)
+   pump()
+   assert not ic.process_key_event(enter,0,0)
+   ic.process_key_event(enter,0,IBus.ModifierType.RELEASE_MASK)
+ assert commits==['nihao']*4,commits
+ for c in 'nihao ':send(c)
+ assert commits==['nihao']*4+['你好'],commits
+ print('enter',commits,flush=True)
+
  ic.set_post_process_key_event(True);pump()
  commits.clear()
  for c in 'nihao ,nihao ,':
@@ -169,8 +187,10 @@ try:
   for c in 'niohao':gtk_key(ord(c))
   for _ in range(3):gtk_key(IBus.KEY_Left)
   gtk_key(IBus.KEY_BackSpace);gtk_key(IBus.KEY_space)
+  for c in 'nihao':gtk_key(ord(c))
+  gtk_key(IBus.KEY_Return)
   print('GTK',entry.get_text(),flush=True)
-  assert entry.get_text()=='你好，你好，，，nihao你好'
+  assert entry.get_text()=='你好，你好，，，nihao你好nihao'
   im.focus_out();window.destroy()
 finally:
  daemon.terminate();daemon.wait(timeout=3)

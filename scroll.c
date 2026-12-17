@@ -166,6 +166,12 @@ static void reset(IBusEngine *e) {
     api->clear_composition(s->sid);
     refresh(s);
 }
+static void commit_raw(IBusEngine *e, const char *raw) {
+    // Copy the spelling before clearing Rime's input buffer.
+    IBusText *text = ibus_text_new_from_string(raw);
+    reset(e);
+    ibus_engine_commit_text(e, text);
+}
 static void content(IBusEngine *e, guint purpose, guint hints) {
     Scroll *s = (Scroll *)e;
     s->sensitive = purpose == IBUS_INPUT_PURPOSE_PASSWORD || purpose == IBUS_INPUT_PURPOSE_PIN;
@@ -194,15 +200,19 @@ static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
     if (k == IBUS_KEY_Tab || k == IBUS_KEY_ISO_Left_Tab || k == IBUS_KEY_KP_Tab) return FALSE;
     if (s->sensitive || (mods & (IBUS_SUPER_MASK | IBUS_MOD4_MASK))) return FALSE;
     const char *raw = api->get_input(s->sid);
+    if (k == IBUS_KEY_Return || k == IBUS_KEY_KP_Enter) {
+        if (release || !raw || !*raw || (mods & (shortcuts | IBUS_SHIFT_MASK)))
+            return FALSE;
+        commit_raw(e, raw);
+        return TRUE;
+    }
     if (raw && *raw && !(mods & shortcuts)) {
         // Wait for release so shortcuts such as Shift+Tab can cancel the tap.
         if (k == IBUS_KEY_Shift_L || k == IBUS_KEY_Shift_R) {
             if (!release) {
                 if (!(mods & IBUS_SHIFT_MASK)) s->pending_shift = k;
             } else if (s->pending_shift == k) {
-                IBusText *text = ibus_text_new_from_string(raw);
-                reset(e);
-                ibus_engine_commit_text(e, text);
+                commit_raw(e, raw);
             }
             return TRUE;
         }
@@ -241,9 +251,6 @@ static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
         case IBUS_KEY_Down: arrow(s, COLS); return TRUE;
         case IBUS_KEY_Left: arrow(s, -1); return TRUE;
         case IBUS_KEY_Right: arrow(s, 1); return TRUE;
-        case IBUS_KEY_Return: case IBUS_KEY_KP_Enter:
-            if (!s->expanded) break;
-            choose(s, s->selected); return TRUE;
         case IBUS_KEY_Escape:
             if (!s->expanded) break;
             refresh(s); return TRUE;
