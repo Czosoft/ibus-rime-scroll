@@ -11,6 +11,7 @@ typedef struct {
     RimeSessionId sid;
     int start, count, selected;
     guint pending_shift;
+    size_t tail;  // Bytes to the right of the panel caret in Rime's input.
     gboolean more, sensitive, expanded;
 } Scroll;
 typedef IBusEngineClass ScrollClass;
@@ -23,10 +24,27 @@ static int grid_rows(Scroll *s) {
 static gboolean commit_pending(Scroll *s) {
     RIME_STRUCT(RimeCommit, commit);
     if (!api->get_commit(s->sid, &commit)) return FALSE;
+    s->tail = 0;
     IBusText *text = ibus_text_new_from_string(commit.text);
     api->free_commit(&commit);
     ibus_engine_commit_text(IBUS_ENGINE(s), text);
     return TRUE;
+}
+static void show_pinyin(Scroll *s, const char *preedit) {
+    IBusEngine *e = IBUS_ENGINE(s);
+    const char *raw = api->get_input(s->sid);
+    if (!raw || !*raw) s->tail = 0;
+    // Display the literal spelling while editing, without Rime's separator spaces.
+    const char *line = s->tail ? raw : preedit;
+    if (!line || !*line) {
+        ibus_engine_hide_auxiliary_text(e);
+        return;
+    }
+    GString *display = g_string_new(line);
+    if (!s->expanded)
+        g_string_insert(display, display->len - MIN(s->tail, display->len), "│");
+    ibus_engine_update_auxiliary_text(e, ibus_text_new_from_string(display->str), TRUE);
+    g_string_free(display, TRUE);
 }
 static void render(Scroll *s) {
     IBusEngine *e = IBUS_ENGINE(s);
@@ -41,8 +59,7 @@ static void render(Scroll *s) {
     RimeComposition c = ctx.composition;
     const char *pre = c.preedit ? c.preedit : "";
     // Keep composition in the panel. Only final text enters the client.
-    if (*pre) ibus_engine_update_auxiliary_text(e, ibus_text_new_from_string(pre), TRUE);
-    else ibus_engine_hide_auxiliary_text(e);
+    show_pinyin(s, pre);
     gboolean has_menu = ctx.menu.num_candidates > 0;
     api->free_context(&ctx);
     if (!has_menu) {
@@ -126,6 +143,7 @@ static void prev(IBusEngine *e) { shift_rows((Scroll *)e, -1, TRUE); }
 static void next(IBusEngine *e) { shift_rows((Scroll *)e, 1, TRUE); }
 static void choose(Scroll *s, guint index) {
     if (index < (guint)s->count && api->select_candidate(s->sid, s->start + index)) {
+        s->tail = 0;
         commit_pending(s);
         refresh(s);
     }
@@ -144,6 +162,7 @@ static void click(IBusEngine *e, guint row, guint button, guint state) {
 static void reset(IBusEngine *e) {
     Scroll *s = (Scroll *)e;
     s->pending_shift = 0;
+    s->tail = 0;
     api->clear_composition(s->sid);
     refresh(s);
 }
@@ -151,6 +170,19 @@ static void content(IBusEngine *e, guint purpose, guint hints) {
     Scroll *s = (Scroll *)e;
     s->sensitive = purpose == IBUS_INPUT_PURPOSE_PASSWORD || purpose == IBUS_INPUT_PURPOSE_PIN;
     if (s->sensitive) reset(e);
+}
+// Keep Rime at the end between edits so candidates cover the entire spelling.
+static void edit_input(Scroll *s, guint k, size_t pos) {
+    if (k == IBUS_KEY_BackSpace && !pos) return;
+    if (s->tail) api->set_caret_pos(s->sid, pos);
+    api->process_key(s->sid, k, 0);
+    const char *input = api->get_input(s->sid);
+    size_t len = input ? strlen(input) : 0;
+    size_t caret = api->get_caret_pos(s->sid);
+    s->tail = len - MIN(caret, len);
+    if (s->tail) api->set_caret_pos(s->sid, len);
+    commit_pending(s);
+    refresh(s);
 }
 static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
     Scroll *s = (Scroll *)e;
@@ -174,16 +206,27 @@ static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
             }
             return TRUE;
         }
-        if (!(mods & IBUS_SHIFT_MASK) &&
-            (k == IBUS_KEY_BackSpace || k == IBUS_KEY_Delete || k == IBUS_KEY_KP_Delete)) {
-            if (!release) {
-                // Delete has no forward target at the end of the composition.
-                guint edit = k == IBUS_KEY_BackSpace || api->get_caret_pos(s->sid) >= strlen(raw)
-                    ? IBUS_KEY_BackSpace : IBUS_KEY_Delete;
-                api->process_key(s->sid, edit, 0);
-                refresh(s);
+        if (!(mods & IBUS_SHIFT_MASK)) {
+            size_t len = strlen(raw);
+            size_t pos = len - MIN(s->tail, len);
+            if (!s->expanded && (k == IBUS_KEY_Left || k == IBUS_KEY_Right)) {
+                if (release) return TRUE;
+                const char *at = raw + pos;
+                if (k == IBUS_KEY_Left && pos) at = g_utf8_prev_char(at);
+                if (k == IBUS_KEY_Right && pos < len) at = g_utf8_next_char(at);
+                s->tail = len - (at - raw);
+                render(s);
+                return TRUE;
             }
-            return TRUE;
+            if (k == IBUS_KEY_BackSpace || k == IBUS_KEY_Delete || k == IBUS_KEY_KP_Delete) {
+                guint edit = k == IBUS_KEY_BackSpace || pos == len ? IBUS_KEY_BackSpace : IBUS_KEY_Delete;
+                if (!release) edit_input(s, edit, pos);
+                return TRUE;
+            }
+            if (s->tail && ((k >= 'a' && k <= 'z') || k == '\'')) {
+                if (!release) edit_input(s, k, pos);
+                return TRUE;
+            }
         }
     }
     if (s->count && !(mods & (IBUS_RELEASE_MASK | IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_SHIFT_MASK))) {
