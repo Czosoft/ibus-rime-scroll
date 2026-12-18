@@ -81,6 +81,25 @@ try:
   ic.process_key_event(k,0,0)
   ic.process_key_event(k,0,IBus.ModifierType.SHIFT_MASK|IBus.ModifierType.RELEASE_MASK)
   pump()
+ for to_en,to_zh in [(IBus.KEY_Shift_L,IBus.KEY_Shift_R),(IBus.KEY_Shift_R,IBus.KEY_Shift_L)]:
+  commits.clear()
+  tap_shift(to_en)
+  assert aux[-1]=='英文'
+  ic.process_key_event(to_en,0,0)
+  assert not ic.process_key_event(ord('A'),0,IBus.ModifierType.SHIFT_MASK)
+  ic.process_key_event(ord('A'),0,IBus.ModifierType.SHIFT_MASK|IBus.ModifierType.RELEASE_MASK)
+  ic.process_key_event(to_en,0,IBus.ModifierType.RELEASE_MASK)
+  for c in 'nihao, ':
+   assert not ic.process_key_event(ord(c),0,0)
+   ic.process_key_event(ord(c),0,IBus.ModifierType.RELEASE_MASK)
+  pump();assert not commits
+  tap_shift(to_zh)
+  assert aux[-1]=='中文'
+  for c in 'nihao':send(c)
+  press(IBus.KEY_Down);assert marked()=='你好'
+  send(' ');assert commits==['你好']
+ print('Shift toggle OK',flush=True)
+ commits.clear()
  for c in 'nihao':send(c)
  press(IBus.KEY_BackSpace)
  print('BackSpace',aux[-1],flush=True)
@@ -189,8 +208,12 @@ try:
   gtk_key(IBus.KEY_BackSpace);gtk_key(IBus.KEY_space)
   for c in 'nihao':gtk_key(ord(c))
   gtk_key(IBus.KEY_Return)
+  gtk_key(IBus.KEY_Shift_L)
+  for c in 'abc,':gtk_key(ord(c))
+  gtk_key(IBus.KEY_Shift_R)
+  for c in 'nihao ':gtk_key(ord(c))
   print('GTK',entry.get_text(),flush=True)
-  assert entry.get_text()=='你好，你好，，，nihao你好nihao'
+  assert entry.get_text()=='你好，你好，，，nihao你好nihaoabc,你好'
   im.focus_out();window.destroy()
 finally:
  daemon.terminate();daemon.wait(timeout=3)

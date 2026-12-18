@@ -1,0 +1,40 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the tagged version
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("component.xml").findtext("version"))')"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libibus-1.0-dev librime-dev pkg-config
+          make
+          ldd -r ./scroll-pinyin
+          python3 -m py_compile install.py
+      - name: Package for Linux x86-64
+        run: |
+          package="ibus-rime-scroll-${GITHUB_REF_NAME}-linux-x86_64"
+          mkdir "$package"
+          cp scroll-pinyin component.xml install.py README.md "$package/"
+          tar -czf "$package.tar.gz" "$package"
+          sha256sum "$package.tar.gz" > SHA256SUMS
+      - name: Publish release with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "卷轴拼音 $GITHUB_REF_NAME" \
+            --notes-file "releases/$GITHUB_REF_NAME.md" \
+            ibus-rime-scroll-*.tar.gz SHA256SUMS

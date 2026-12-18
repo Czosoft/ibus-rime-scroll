@@ -10,7 +10,7 @@ typedef struct {
     IBusEngine parent;
     RimeSessionId sid;
     int start, count, selected;
-    guint pending_shift;
+    guint pending_shift, hint_timer;
     size_t tail;  // Bytes to the right of the panel caret in Rime's input.
     gboolean more, sensitive, expanded;
 } Scroll;
@@ -159,8 +159,22 @@ static void click(IBusEngine *e, guint row, guint button, guint state) {
         render(s);
     }
 }
+static gboolean hide_mode_hint(gpointer data) {
+    Scroll *s = data;
+    s->hint_timer = 0;
+    ibus_engine_hide_auxiliary_text(IBUS_ENGINE(s));
+    return G_SOURCE_REMOVE;
+}
+static void toggle_language(Scroll *s) {
+    gboolean english = !api->get_option(s->sid, "ascii_mode");
+    api->set_option(s->sid, "ascii_mode", english);
+    IBusText *hint = ibus_text_new_from_string(english ? "英文" : "中文");
+    ibus_engine_update_auxiliary_text(IBUS_ENGINE(s), hint, TRUE);
+    s->hint_timer = g_timeout_add(700, hide_mode_hint, s);
+}
 static void reset(IBusEngine *e) {
     Scroll *s = (Scroll *)e;
+    g_clear_handle_id(&s->hint_timer, g_source_remove);
     s->pending_shift = 0;
     s->tail = 0;
     api->clear_composition(s->sid);
@@ -195,11 +209,30 @@ static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
     gboolean release = (mods & IBUS_RELEASE_MASK) != 0;
     guint shortcuts = IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_SUPER_MASK |
                       IBUS_MOD4_MASK | IBUS_META_MASK | IBUS_HYPER_MASK;
-    if (!release && s->pending_shift && s->pending_shift != k)
-        s->pending_shift = 0;
+    if (!release) {
+        if (s->pending_shift != k) s->pending_shift = 0;
+        if (s->hint_timer) {
+            g_clear_handle_id(&s->hint_timer, g_source_remove);
+            ibus_engine_hide_auxiliary_text(e);
+        }
+    }
     if (k == IBUS_KEY_Tab || k == IBUS_KEY_ISO_Left_Tab || k == IBUS_KEY_KP_Tab) return FALSE;
     if (s->sensitive || (mods & (IBUS_SUPER_MASK | IBUS_MOD4_MASK))) return FALSE;
     const char *raw = api->get_input(s->sid);
+    // Resolve Shift only on release. Any intervening key cancels the tap.
+    if (k == IBUS_KEY_Shift_L || k == IBUS_KEY_Shift_R) {
+        if (!release) {
+            if (!(mods & (shortcuts | IBUS_SHIFT_MASK))) s->pending_shift = k;
+            return s->pending_shift == k;
+        }
+        gboolean tap = s->pending_shift == k && !(mods & shortcuts);
+        s->pending_shift = 0;
+        if (!tap) return FALSE;
+        if (raw && *raw) commit_raw(e, raw);
+        else toggle_language(s);
+        return TRUE;
+    }
+    if (api->get_option(s->sid, "ascii_mode")) return FALSE;
     if (k == IBUS_KEY_Return || k == IBUS_KEY_KP_Enter) {
         if (release || !raw || !*raw || (mods & (shortcuts | IBUS_SHIFT_MASK)))
             return FALSE;
@@ -207,15 +240,6 @@ static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
         return TRUE;
     }
     if (raw && *raw && !(mods & shortcuts)) {
-        // Wait for release so shortcuts such as Shift+Tab can cancel the tap.
-        if (k == IBUS_KEY_Shift_L || k == IBUS_KEY_Shift_R) {
-            if (!release) {
-                if (!(mods & IBUS_SHIFT_MASK)) s->pending_shift = k;
-            } else if (s->pending_shift == k) {
-                commit_raw(e, raw);
-            }
-            return TRUE;
-        }
         if (!(mods & IBUS_SHIFT_MASK)) {
             size_t len = strlen(raw);
             size_t pos = len - MIN(s->tail, len);
@@ -270,6 +294,7 @@ static void scroll_init(Scroll *s) {
 }
 static void destroy(IBusObject *o) {
     Scroll *s = (Scroll *)o;
+    g_clear_handle_id(&s->hint_timer, g_source_remove);
     if (s->sid) api->destroy_session(s->sid);
     s->sid = 0;
     IBUS_OBJECT_CLASS(scroll_parent_class)->destroy(o);
