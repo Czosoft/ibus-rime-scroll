@@ -2,7 +2,7 @@
  <name>org.freedesktop.IBus.ScrollPinyin</name>
  <description>卷轴拼音</description>
  <exec>@BIN@</exec>
- <version>1.1.0</version>
+ <version>1.1.1</version>
  <author>Czosoft</author><license>MIT</license><homepage>https://github.com/Czosoft/ibus-rime-scroll</homepage><textdomain>scroll-pinyin</textdomain>
  <engines><engine>
   <name>scroll-pinyin</name><longname>卷轴拼音</longname><language>zh_CN</language>

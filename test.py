@@ -128,9 +128,9 @@ try:
  for c in 'nihao':send(c)
  for _ in range(3):press(IBus.KEY_Left)
  punctuation_key(IBus.KEY_Tools,183)
- assert aux[-1]=='ni│hao  中文标点',aux[-1]
+ assert aux[-1]=='ni|hao  中文标点',aux[-1]
  pump(800)
- assert aux[-1]=='ni│hao' and not commits
+ assert aux[-1]=='ni|hao' and not commits
  send(' ');assert commits==['你好'],commits
  check_punctuation('，。！？')
  for c in 'shi':send(c)
@@ -179,11 +179,11 @@ try:
  for c in 'nihao':send(c)
  press(IBus.KEY_BackSpace)
  print('BackSpace',aux[-1],flush=True)
- assert aux[-1].replace(' ','')=='niha│'
+ assert aux[-1].replace(' ','')=='niha⎸'
  press(IBus.KEY_Down)
  press(IBus.KEY_Delete)
  print('Delete',aux[-1],flush=True)
- assert aux[-1].replace(' ','')=='nih│'
+ assert aux[-1].replace(' ','')=='nih⎸'
  assert orientations[-1]==IBus.Orientation.HORIZONTAL
  for c in 'ao':send(c)
  tap_shift(IBus.KEY_Shift_L)
@@ -207,26 +207,26 @@ try:
  commits.clear()
  for c in 'niohao':send(c)
  for _ in range(3):press(IBus.KEY_Left)
- assert aux[-1]=='nio│hao',aux[-1]
+ assert aux[-1]=='nio|hao',aux[-1]
  press(IBus.KEY_BackSpace)
- assert aux[-1]=='ni│hao' and tables[-1][0]=='你好',(aux[-1],tables[-1])
+ assert aux[-1]=='ni|hao' and tables[-1][0]=='你好',(aux[-1],tables[-1])
  press(IBus.KEY_Down);press(IBus.KEY_Right);press(IBus.KEY_Escape)
- assert aux[-1]=='ni│hao'
+ assert aux[-1]=='ni|hao'
  send(' ')
  assert commits==['你好'],commits
  for c in 'niohao':send(c)
  for _ in range(4):press(IBus.KEY_Left)
  press(IBus.KEY_Delete)
- assert aux[-1]=='ni│hao',aux[-1]
- press(IBus.KEY_Right);assert aux[-1]=='nih│ao'
- press(IBus.KEY_BackSpace);assert aux[-1]=='ni│ao'
- send('h');assert aux[-1]=='nih│ao' and tables[-1][0]=='你好'
+ assert aux[-1]=='ni|hao',aux[-1]
+ press(IBus.KEY_Right);assert aux[-1]=='nih|ao'
+ press(IBus.KEY_BackSpace);assert aux[-1]=='ni|ao'
+ send('h');assert aux[-1]=='nih|ao' and tables[-1][0]=='你好'
  tap_shift(IBus.KEY_Shift_L)
  assert commits==['你好','nihao'],commits
  for c in 'ihao':send(c)
  for _ in range(5):press(IBus.KEY_Left)
- press(IBus.KEY_BackSpace);assert aux[-1]=='│ihao'
- send('n');assert aux[-1]=='n│ihao',aux[-1]
+ press(IBus.KEY_BackSpace);assert aux[-1]=='|ihao'
+ send('n');assert aux[-1]=='n|ihao',aux[-1]
  send(' ');assert commits==['你好','nihao','你好']
  assert not ic.process_key_event(IBus.KEY_Left,0,0)
  print('caret',commits,flush=True)

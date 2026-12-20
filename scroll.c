@@ -40,8 +40,13 @@ static gboolean show_pinyin(Scroll *s, const char *hint) {
     // Display the literal spelling while editing, without Rime's separator spaces.
     GString *display = g_string_new(s->tail ? raw : valid ? ctx.composition.preedit : NULL);
     if (valid) api->free_context(&ctx);
-    if (display->len && !s->expanded)
-        g_string_insert(display, display->len - MIN(s->tail, display->len), "│");
+    if (display->len && !s->expanded) {
+        // A left-aligned stroke hugs the last letter. Center it between letters.
+        if (s->tail)
+            g_string_insert(display, display->len - MIN(s->tail, display->len), "|");
+        else
+            g_string_append(display, "⎸");
+    }
     if (hint) {
         if (display->len) g_string_append(display, "  ");
         g_string_append(display, hint);
