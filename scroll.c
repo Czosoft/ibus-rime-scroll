@@ -30,39 +30,35 @@ static gboolean commit_pending(Scroll *s) {
     ibus_engine_commit_text(IBUS_ENGINE(s), text);
     return TRUE;
 }
-static void show_pinyin(Scroll *s, const char *preedit) {
+static gboolean show_pinyin(Scroll *s, const char *hint) {
     IBusEngine *e = IBUS_ENGINE(s);
+    RIME_STRUCT(RimeContext, ctx);
+    gboolean valid = api->get_context(s->sid, &ctx);
+    gboolean has_menu = valid && ctx.menu.num_candidates > 0;
     const char *raw = api->get_input(s->sid);
     if (!raw || !*raw) s->tail = 0;
     // Display the literal spelling while editing, without Rime's separator spaces.
-    const char *line = s->tail ? raw : preedit;
-    if (!line || !*line) {
-        ibus_engine_hide_auxiliary_text(e);
-        return;
-    }
-    GString *display = g_string_new(line);
-    if (!s->expanded)
+    GString *display = g_string_new(s->tail ? raw : valid ? ctx.composition.preedit : NULL);
+    if (valid) api->free_context(&ctx);
+    if (display->len && !s->expanded)
         g_string_insert(display, display->len - MIN(s->tail, display->len), "│");
-    ibus_engine_update_auxiliary_text(e, ibus_text_new_from_string(display->str), TRUE);
+    if (hint) {
+        if (display->len) g_string_append(display, "  ");
+        g_string_append(display, hint);
+    }
+    if (display->len)
+        ibus_engine_update_auxiliary_text(e, ibus_text_new_from_string(display->str), TRUE);
+    else
+        ibus_engine_hide_auxiliary_text(e);
     g_string_free(display, TRUE);
+    return has_menu;
 }
 static void render(Scroll *s) {
     IBusEngine *e = IBUS_ENGINE(s);
-    RIME_STRUCT(RimeContext, ctx);
     s->count = 0;
     s->more = FALSE;
-    if (!api->get_context(s->sid, &ctx)) {
-        ibus_engine_hide_lookup_table(e);
-        ibus_engine_hide_auxiliary_text(e);
-        return;
-    }
-    RimeComposition c = ctx.composition;
-    const char *pre = c.preedit ? c.preedit : "";
     // Keep composition in the panel. Only final text enters the client.
-    show_pinyin(s, pre);
-    gboolean has_menu = ctx.menu.num_candidates > 0;
-    api->free_context(&ctx);
-    if (!has_menu) {
+    if (!show_pinyin(s, NULL)) {
         ibus_engine_hide_lookup_table(e);
         return;
     }
@@ -162,14 +158,13 @@ static void click(IBusEngine *e, guint row, guint button, guint state) {
 static gboolean hide_mode_hint(gpointer data) {
     Scroll *s = data;
     s->hint_timer = 0;
-    ibus_engine_hide_auxiliary_text(IBUS_ENGINE(s));
+    show_pinyin(s, NULL);
     return G_SOURCE_REMOVE;
 }
-static void toggle_language(Scroll *s) {
-    gboolean english = !api->get_option(s->sid, "ascii_mode");
-    api->set_option(s->sid, "ascii_mode", english);
-    IBusText *hint = ibus_text_new_from_string(english ? "英文" : "中文");
-    ibus_engine_update_auxiliary_text(IBUS_ENGINE(s), hint, TRUE);
+static void toggle_option(Scroll *s, const char *option, const char *on, const char *off) {
+    gboolean enabled = !api->get_option(s->sid, option);
+    api->set_option(s->sid, option, enabled);
+    show_pinyin(s, enabled ? on : off);
     s->hint_timer = g_timeout_add(700, hide_mode_hint, s);
 }
 static void reset(IBusEngine *e) {
@@ -213,12 +208,19 @@ static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
         if (s->pending_shift != k) s->pending_shift = 0;
         if (s->hint_timer) {
             g_clear_handle_id(&s->hint_timer, g_source_remove);
-            ibus_engine_hide_auxiliary_text(e);
+            show_pinyin(s, NULL);
         }
     }
     if (k == IBUS_KEY_Tab || k == IBUS_KEY_ISO_Left_Tab || k == IBUS_KEY_KP_Tab) return FALSE;
     if (s->sensitive || (mods & (IBUS_SUPER_MASK | IBUS_MOD4_MASK))) return FALSE;
     const char *raw = api->get_input(s->sid);
+    // Use the system lock state even if Caps Lock was pressed in another window.
+    // Leave both Rime options intact so unlocking restores the previous mode.
+    if (k == IBUS_KEY_Caps_Lock || (mods & IBUS_LOCK_MASK)) {
+        s->pending_shift = 0;
+        if (!release && raw && *raw) commit_raw(e, raw);
+        return FALSE;
+    }
     // Resolve Shift only on release. Any intervening key cancels the tap.
     if (k == IBUS_KEY_Shift_L || k == IBUS_KEY_Shift_R) {
         if (!release) {
@@ -229,10 +231,16 @@ static gboolean key(IBusEngine *e, guint k, guint code, guint mods) {
         s->pending_shift = 0;
         if (!tap) return FALSE;
         if (raw && *raw) commit_raw(e, raw);
-        else toggle_language(s);
+        else toggle_option(s, "ascii_mode", "英文", "中文");
         return TRUE;
     }
     if (api->get_option(s->sid, "ascii_mode")) return FALSE;
+    // XKB can map physical F13 to XF86Tools. Distinguish it from the Tools key.
+    if (k == IBUS_KEY_F13 || (k == IBUS_KEY_Tools && (code == 183 || code == 191))) {
+        if (mods & (shortcuts | IBUS_SHIFT_MASK | IBUS_MOD5_MASK)) return FALSE;
+        if (!release) toggle_option(s, "ascii_punct", "英文标点", "中文标点");
+        return TRUE;
+    }
     if (k == IBUS_KEY_Return || k == IBUS_KEY_KP_Enter) {
         if (release || !raw || !*raw || (mods & (shortcuts | IBUS_SHIFT_MASK)))
             return FALSE;

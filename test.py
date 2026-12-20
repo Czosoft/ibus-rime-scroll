@@ -26,8 +26,8 @@ try:
  panel.connect('update-lookup-table',lambda _,t,v: orientations.append(t.get_orientation()) if v else None)
  panel.connect('update-lookup-table',lambda _,t,v: tables.append([t.get_candidate(i).get_text() for i in range(t.get_number_of_candidates())]) if v else None)
  ic.connect('commit-text',lambda _,t: commits.append(t.get_text()))
- def pump():
-  loop=GLib.MainLoop();GLib.timeout_add(30,lambda:loop.quit());loop.run()
+ def pump(ms=30):
+  loop=GLib.MainLoop();GLib.timeout_add(ms,lambda:loop.quit());loop.run()
  previews=[];aux=[]
  ic.connect('update-preedit-text',lambda _,t,c,v:previews.append(t.get_text()) if v else None)
  panel.connect('update-auxiliary-text',lambda _,t,v:aux.append(t.get_text()) if v else None)
@@ -99,6 +99,82 @@ try:
   press(IBus.KEY_Down);assert marked()=='你好'
   send(' ');assert commits==['你好']
  print('Shift toggle OK',flush=True)
+ commits.clear()
+ def punctuation_key(k=IBus.KEY_F13,code=0,mods=0,handled=True):
+  for state in (mods,mods|IBus.ModifierType.RELEASE_MASK):
+   assert ic.process_key_event(k,code,state)==handled,(k,code,state)
+  pump()
+ def check_punctuation(expected):
+  commits.clear()
+  output=''
+  for c in ',.!?':
+   mods=IBus.ModifierType.SHIFT_MASK if c in '!?' else 0
+   handled=ic.process_key_event(ord(c),0,mods)
+   ic.process_key_event(ord(c),0,mods|IBus.ModifierType.RELEASE_MASK)
+   pump()
+   output+=''.join(commits)+('' if handled else c)
+   commits.clear()
+  assert output==expected,output
+ punctuation_key(mods=IBus.ModifierType.CONTROL_MASK,handled=False)
+ punctuation_key(mods=IBus.ModifierType.SHIFT_MASK,handled=False)
+ check_punctuation('，。！？')
+ punctuation_key()
+ assert aux[-1]=='英文标点'
+ check_punctuation(',.!?')
+ tap_shift(IBus.KEY_Shift_L)
+ punctuation_key(handled=False)
+ tap_shift(IBus.KEY_Shift_R)
+ check_punctuation(',.!?')
+ for c in 'nihao':send(c)
+ for _ in range(3):press(IBus.KEY_Left)
+ punctuation_key(IBus.KEY_Tools,183)
+ assert aux[-1]=='ni│hao  中文标点',aux[-1]
+ pump(800)
+ assert aux[-1]=='ni│hao' and not commits
+ send(' ');assert commits==['你好'],commits
+ check_punctuation('，。！？')
+ for c in 'shi':send(c)
+ press(IBus.KEY_Down);press(IBus.KEY_Down);press(IBus.KEY_Right)
+ selected=marked()
+ punctuation_key(IBus.KEY_Tools,191)
+ assert aux[-1].endswith('英文标点') and marked()==selected
+ send(' ');assert commits==[selected],commits
+ check_punctuation(',.!?')
+ punctuation_key()
+ assert aux[-1]=='中文标点'
+ check_punctuation('，。！？')
+ print('F13 punctuation OK',flush=True)
+ lock=IBus.ModifierType.LOCK_MASK
+ def caps_toggle(enabled):
+  assert not ic.process_key_event(IBus.KEY_Caps_Lock,0,0 if enabled else lock)
+  assert not ic.process_key_event(IBus.KEY_Caps_Lock,0,(lock if enabled else 0)|IBus.ModifierType.RELEASE_MASK)
+  pump()
+ def direct_key(k,mods=lock):
+  assert not ic.process_key_event(k,0,mods)
+  assert not ic.process_key_event(k,0,mods|IBus.ModifierType.RELEASE_MASK)
+ for c in 'nihao':send(c)
+ press(IBus.KEY_Down);press(IBus.KEY_Right)
+ caps_toggle(True)
+ for c in 'ABC,. ':direct_key(ord(c))
+ direct_key(ord('a'),lock|IBus.ModifierType.SHIFT_MASK)
+ direct_key(IBus.KEY_Shift_L)
+ direct_key(IBus.KEY_F13)
+ caps_toggle(False)
+ assert commits==['nihao'],commits
+ for c in 'nihao ,':send(c)
+ assert commits==['nihao','你好','，'],commits
+ punctuation_key()
+ tap_shift(IBus.KEY_Shift_L)
+ caps_toggle(True);direct_key(IBus.KEY_Shift_R);caps_toggle(False)
+ direct_key(ord('a'),0)
+ tap_shift(IBus.KEY_Shift_R)
+ check_punctuation(',.!?')
+ punctuation_key()
+ # A window can gain focus while Caps Lock is already on.
+ direct_key(ord('N'));direct_key(ord(','))
+ for c in 'nihao ,':send(c)
+ assert commits==['你好','，'],commits
+ print('Caps Lock OK',flush=True)
  commits.clear()
  for c in 'nihao':send(c)
  press(IBus.KEY_BackSpace)
@@ -191,10 +267,11 @@ try:
   im=Gtk.IMMulticontext();im.set_context_id('ibus');im.set_client_window(entry.get_window());im.focus_in()
   im.connect('commit',lambda _,t:entry.set_text(entry.get_text()+t))
   for _ in range(10):pump()
-  def gtk_key(k):
+  def gtk_key(k,mods=0):
    for release in (False,True):
     ev=Gdk.Event.new(Gdk.EventType.KEY_RELEASE if release else Gdk.EventType.KEY_PRESS)
     ev.window=entry.get_window();ev.keyval=k;ev.hardware_keycode=Gdk.Keymap.get_default().get_entries_for_keyval(k)[1][0].keycode
+    ev.state=mods
     if k in (IBus.KEY_Shift_L,IBus.KEY_Shift_R):
      ev.is_modifier=True
      if release:ev.state=Gdk.ModifierType.SHIFT_MASK
@@ -214,6 +291,22 @@ try:
   for c in 'nihao ':gtk_key(ord(c))
   print('GTK',entry.get_text(),flush=True)
   assert entry.get_text()=='你好，你好，，，nihao你好nihaoabc,你好'
+  entry.set_text('')
+  for c in 'ni':gtk_key(ord(c))
+  gtk_key(IBus.KEY_Caps_Lock)
+  for c in 'ABC,.':gtk_key(ord(c),Gdk.ModifierType.LOCK_MASK)
+  gtk_key(IBus.KEY_Caps_Lock,Gdk.ModifierType.LOCK_MASK)
+  for c in 'nihao ,':gtk_key(ord(c))
+  print('GTK Caps Lock',entry.get_text(),flush=True)
+  assert entry.get_text()=='niABC,.你好，'
+  if Gdk.Keymap.get_for_display(window.get_display()).get_entries_for_keyval(IBus.KEY_F13)[0]:
+   entry.set_text('')
+   gtk_key(IBus.KEY_F13)
+   for c in 'nihao ,.':gtk_key(ord(c))
+   gtk_key(IBus.KEY_F13)
+   for c in 'nihao ,.':gtk_key(ord(c))
+   print('GTK F13',entry.get_text(),flush=True)
+   assert entry.get_text()=='你好,.你好，。'
   im.focus_out();window.destroy()
 finally:
  daemon.terminate();daemon.wait(timeout=3)
